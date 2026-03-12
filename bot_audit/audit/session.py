@@ -93,6 +93,10 @@ class SessionManager:
             else:
                 # Extend the session
                 self._update_session(active["session_id"], now_str, message_id, intent_classification)
+                # Escalation intent immediately closes the session
+                if intent_classification and intent_classification.get("intent") == "escalation":
+                    self._close_session(active["session_id"], "escalation", now_str)
+                    return self._get_session_by_id(active["session_id"])
                 return active
 
         if not active:
@@ -160,6 +164,25 @@ class SessionManager:
         opened_dt = _parse_iso(active["opened_at"])
         if now_dt - opened_dt > self.max_duration:
             self._close_session(active["session_id"], "max_duration", now_str)
+            return self._get_session_by_id(active["session_id"])
+        return None
+
+    def check_ack_timeout(self, now: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """
+        Check if the active session has exceeded the ack timeout.
+
+        Call this after a deploy event to enforce the deploy+ack rule:
+        if the client has not acknowledged within ack_timeout_minutes, close the session.
+        Returns closed session dict if timed out, else None.
+        """
+        active = self._get_active_session()
+        if not active:
+            return None
+        now_str = now or _now_iso()
+        now_dt = _parse_iso(now_str)
+        last_dt = _parse_iso(active["last_message_at"])
+        if now_dt - last_dt > self.ack_timeout:
+            self._close_session(active["session_id"], "ack_timeout", now_str)
             return self._get_session_by_id(active["session_id"])
         return None
 

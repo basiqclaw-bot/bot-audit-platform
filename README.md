@@ -107,8 +107,9 @@ bot-audit-platform/
 git clone https://github.com/your-org/bot-audit-platform
 cd bot-audit-platform
 
-# 2. No pip install needed — zero external dependencies
-#    Python 3.9+ required
+# 2. Install the package (makes `bot_audit` importable from anywhere)
+pip install -e .
+#    Python 3.9+ required. Install deps: pip install -r requirements.txt
 
 # 3. Set your OpenRouter API key
 export OPENROUTER_API_KEY=sk-or-...

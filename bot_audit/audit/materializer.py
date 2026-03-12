@@ -192,8 +192,8 @@ def _merge_audit_into_state(
         deployed = [entry] + deployed[:19]
         state["deployed_changes"] = deployed
 
-    # Update next_actions from pending_items
-    state["next_actions"] = [
+    # Accumulate next_actions from pending_items (upsert by item_id, prune completed)
+    new_bot_team_items = [
         {
             "item_id": item.get("item_id"),
             "description": item.get("description"),
@@ -202,11 +202,16 @@ def _merge_audit_into_state(
             "session_ref": session_event_id,
         }
         for item in audit_payload.get("pending_items", [])
-        if item.get("owner") == "bot" or item.get("owner") == "team"
+        if item.get("owner") in ("bot", "team")
     ]
+    state["next_actions"] = _merge_pending_items(
+        state.get("next_actions", []),
+        new_bot_team_items,
+        audit_payload.get("actions_taken", []),
+    )
 
-    # awaiting_client_review: items pending client action
-    state["awaiting_client_review"] = [
+    # Accumulate awaiting_client_review (upsert by item_id, prune completed)
+    new_client_items = [
         {
             "item_id": item.get("item_id"),
             "description": item.get("description"),
@@ -219,12 +224,17 @@ def _merge_audit_into_state(
     # Also flag sessions requiring client acknowledgment
     ack_status = audit_payload.get("client_acknowledgment", "")
     if ack_status == "pending" and session_event_id:
-        state["awaiting_client_review"].append({
+        new_client_items.append({
             "item_id": f"ack:{session_event_id}",
             "description": "Client acknowledgment required for this session",
             "priority": "high",
             "session_ref": session_event_id,
         })
+    state["awaiting_client_review"] = _merge_pending_items(
+        state.get("awaiting_client_review", []),
+        new_client_items,
+        audit_payload.get("actions_taken", []),
+    )
 
     # Derive current_status from blockers / session tier
     tier = audit_payload.get("session_tier", "routine")
@@ -235,6 +245,31 @@ def _merge_audit_into_state(
         state["current_status"] = "active"
 
     return state
+
+
+def _merge_pending_items(
+    existing: List[Dict],
+    new_items: List[Dict],
+    actions_taken: List[Dict],
+) -> List[Dict]:
+    """
+    Accumulate pending items across session replays. Upsert by item_id.
+    Remove items that appear in actions_taken (i.e. were resolved this session).
+    This preserves items from earlier sessions that were not yet resolved.
+    """
+    completed_ids = {
+        a.get("item_id") for a in actions_taken if a.get("item_id")
+    }
+    # Start from existing, upsert with new session's items
+    existing_map: Dict[str, Dict] = {
+        item["item_id"]: item for item in existing if item.get("item_id")
+    }
+    for item in new_items:
+        iid = item.get("item_id")
+        if iid:
+            existing_map[iid] = item
+    # Drop anything resolved this session
+    return [item for item in existing_map.values() if item["item_id"] not in completed_ids]
 
 
 def _merge_requests(

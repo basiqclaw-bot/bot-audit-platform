@@ -72,7 +72,7 @@ def append_event(event: Dict[str, Any], db_path: str = _cfg.DB_PATH) -> bool:
     """
     conn = _db.get_db(db_path)
     try:
-        conn.execute(
+        cursor = conn.execute(
             """
             INSERT OR IGNORE INTO events
                 (event_id, event_type, timestamp, bot_id, client_id, project_id,
@@ -100,13 +100,8 @@ def append_event(event: Dict[str, Any], db_path: str = _cfg.DB_PATH) -> bool:
             ),
         )
         conn.commit()
-        # INSERT OR IGNORE: check if we actually wrote
-        cursor = conn.execute(
-            "SELECT id FROM events WHERE idempotency_key = ?",
-            (event["idempotency_key"],)
-        )
-        row = cursor.fetchone()
-        return row is not None
+        # rowcount == 1 only when the row was actually inserted (not a duplicate)
+        return cursor.rowcount == 1
     finally:
         conn.close()
 

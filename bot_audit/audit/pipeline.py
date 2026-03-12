@@ -136,8 +136,20 @@ def run_post_session(
             result["status"] = "success"
             return result
         except Exception as e:
-            result["errors"].append(f"n8n handoff delivery failed: {e}")
-            # Fall through to direct write
+            error_msg = f"n8n handoff delivery failed: {e}"
+            result["errors"].append(error_msg)
+            dlq_id = _dlq.enqueue(
+                original_event=handoff_payload,
+                failure_reason=error_msg,
+                failure_stage="n8n_trigger",
+                transcript_ref=transcript_ref,
+                db_path=db_path,
+                alert_severity="error",
+                last_error_class=type(e).__name__,
+            )
+            result["dlq_id"] = dlq_id
+            result["status"] = "failed"
+            return result
 
     # N8N ROLE (Phase 1 emulation): Write audit event + update state
     try:
@@ -284,8 +296,12 @@ def retry_dead_letter_item(
     _dlq.mark_retrying(dlq_id, db_path=db_path)
     try:
         if stage == "audit_write":
-            if isinstance(event, dict) and event.get("event_type") == "session_audit":
-                _events.append_event(event, db_path=db_path)
+            if not (isinstance(event, dict) and event.get("event_type") == "session_audit"):
+                raise ValueError(
+                    f"DLQ item {dlq_id}: audit_write stage requires a session_audit event, "
+                    f"got event_type={event.get('event_type') if isinstance(event, dict) else type(event).__name__!r}"
+                )
+            _events.append_event(event, db_path=db_path)
         elif stage == "state_update":
             _mat.apply_session_audit(
                 bot_id=event["bot_id"],
@@ -294,8 +310,14 @@ def retry_dead_letter_item(
                 session_audit_event=event,
                 db_path=db_path,
             )
-        elif stage == "n8n_trigger" and n8n_webhook_url:
+        elif stage == "n8n_trigger":
+            if not n8n_webhook_url:
+                raise ValueError(
+                    f"DLQ item {dlq_id}: n8n_trigger stage requires n8n_webhook_url"
+                )
             _handoff.deliver_handoff(event, webhook_url=n8n_webhook_url)
+        else:
+            raise ValueError(f"DLQ item {dlq_id}: unknown failure_stage={stage!r}")
 
         _dlq.record_retry_result(dlq_id, success=True, db_path=db_path)
         return True

@@ -5,8 +5,8 @@ Phase 1 Execution Spec, Section 4:
 - Classify BEFORE the bot acts (inline, not post-hoc).
 - intent: informational|change_request|approval|feedback|escalation|bug_report
 - action_type: ui_copy_change|ui_style_change|ui_component_change|logic_change|
-               data_model_change|api_change|config_change|dependency_change|
-               deploy|rollback|bug_fix|informational|feedback_only
+               data_model_change|api_change|config_change_safe|config_change|
+               dependency_change|deploy|rollback|bug_fix|informational|feedback_only
 - risk_level: none|low|medium|high|critical
 
 Classification strategy:
@@ -60,8 +60,15 @@ _ACTION_TYPE_PATTERNS = {
         r"\bAPI\b", r"\bendpoint\b", r"\broute\b", r"\bauth\b",
         r"\btoken\b", r"\bwebhook\b",
     ],
+    # config_change_safe must come BEFORE config_change (first match wins)
+    # Low-risk: toggling a feature flag is a known-safe operation
+    "config_change_safe": [
+        r"\bfeature.flag\b", r"\bfeature.toggle\b", r"\bfeature toggle\b",
+        r"\btoggle\b", r"\benable feature\b", r"\bdisable feature\b",
+        r"\bturn on\b", r"\bturn off\b",
+    ],
     "config_change": [
-        r"\benv\b", r"\bconfig\b", r"\bsettings\b", r"\bfeature.flag\b",
+        r"\benv\b", r"\bconfig\b", r"\bsettings\b",
         r"\benvironment.variable\b",
     ],
     "dependency_change": [
@@ -95,7 +102,7 @@ _RISK_MAP = {
     "critical": ["data_model_change", "api_change", "deploy", "rollback"],
     "high":     ["config_change", "dependency_change", "logic_change"],
     "medium":   ["ui_component_change", "bug_fix"],
-    "low":      ["ui_style_change", "ui_copy_change"],
+    "low":      ["ui_style_change", "ui_copy_change", "config_change_safe"],
     "none":     ["informational", "feedback_only"],
 }
 
